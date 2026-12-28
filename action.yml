@@ -25,9 +25,9 @@ inputs:
     required: false
     default: "true"
   upload_timeout:
-    description: "Per-file upload timeout in minutes, 0 to disable (retries 5 times, stall guard active)"
+    description: "Per-file timeout for each upload attempt in minutes, 0 to disable (10 total attempts, stall guard active)"
     required: false
-    default: "5"
+    default: "10"
   make_latest:
     description: "Mark as latest release (true/false/legacy)"
     required: false

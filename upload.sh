@@ -69,7 +69,7 @@ body_file=""
 # Output detailed JSON logs for each step (true/false)
 out_log="false"
 # per-file upload timeout, minutes (0 = disables max-time only; stall guard still active)
-upload_timeout="5"
+upload_timeout="10"
 
 # UPLOAD_MAX_TIME is derived from upload_timeout at runtime (seconds; 0 = unlimited)
 UPLOAD_MAX_TIME=$((upload_timeout * 60))
@@ -79,7 +79,7 @@ UPLOAD_SPEED_LIMIT="1024"
 UPLOAD_SPEED_TIME="60"
 
 # Maximum upload attempts per file (initial try + retries)
-RETRY_MAX_ATTEMPTS="5"
+RETRY_MAX_ATTEMPTS="10"
 # Wait time between upload retries (seconds); fixed interval for each attempt
 RETRY_WAIT_INIT="10"
 # Seconds to wait after receiving HTTP 429 (rate-limited) before the next attempt
@@ -342,7 +342,7 @@ init_var() {
     allow_updates="${INPUT_ALLOW_UPDATES:-true}"
     remove_artifacts="${INPUT_REMOVE_ARTIFACTS:-false}"
     replaces_artifacts="${INPUT_REPLACES_ARTIFACTS:-true}"
-    upload_timeout="${INPUT_UPLOAD_TIMEOUT:-5}"
+    upload_timeout="${INPUT_UPLOAD_TIMEOUT:-10}"
     make_latest="${INPUT_MAKE_LATEST:-true}"
     prerelease="${INPUT_PRERELEASE:-false}"
     draft="${INPUT_DRAFT:-false}"
@@ -935,15 +935,19 @@ upload_asset() {
 
         # ── curl-level failure (timeout, network reset, stall, etc.) ─────
         if [[ "${curl_exit}" -ne 0 ]]; then
-            # curl exit code 28 can mean --max-time was reached or the stall guard fired.
-            # When upload_timeout=0 (UPLOAD_MAX_TIME=0), --max-time is disabled, so exit 28
-            # can only come from --speed-limit/--speed-time (stall guard).
+            # Distinguish curl's timeout types. SECONDS is integer-based, so also check
+            # curl's explicit --max-time diagnostic near the overall-time boundary.
             local curl_reason="network error"
             if [[ "${curl_exit}" -eq 28 ]]; then
-                if [[ "${UPLOAD_MAX_TIME}" -eq 0 ]]; then
-                    curl_reason="stall timeout (speed < ${UPLOAD_SPEED_LIMIT}B/s for ${UPLOAD_SPEED_TIME}s)"
+                if [[ "${UPLOAD_MAX_TIME}" -gt 0 && "${elapsed}" -ge "${UPLOAD_MAX_TIME}" ]] ||
+                    [[ "${UPLOAD_MAX_TIME}" -gt 0 && "${curl_stderr_msg}" == *"Operation timed out after"* ]]; then
+                    curl_reason="overall upload timeout (${upload_timeout} min / ${UPLOAD_MAX_TIME}s)"
+                elif [[ "${curl_stderr_msg}" == *"Operation too slow"* ]]; then
+                    curl_reason="stall timeout (average speed < ${UPLOAD_SPEED_LIMIT}B/s for ${UPLOAD_SPEED_TIME}s)"
+                elif [[ "${curl_stderr_msg}" == *"Connection timed out"* || "${curl_stderr_msg}" == *"connection timeout"* ]]; then
+                    curl_reason="connection timeout (limit: ${CURL_CONNECT_TIMEOUT}s)"
                 else
-                    curl_reason="upload timeout (exceeded ${upload_timeout} min)"
+                    curl_reason="transfer timeout (curl error 28; cause not identified)"
                 fi
             fi
 
